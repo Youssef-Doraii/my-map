@@ -43,9 +43,11 @@ li button{border:0;padding:0 6px;color:var(--mute)}
 #status{position:fixed;left:24px;top:52px;font-size:12px;color:var(--mute);pointer-events:none}
 aside{z-index:2}
 @media(max-width:700px){aside{top:auto;height:50%;width:100%;border-left:0;border-top:1px solid var(--line);border-radius:16px 16px 0 0;box-shadow:0 -8px 24px var(--shade)}#hint{white-space:normal;text-align:center;width:calc(100% - 32px)}}
+#list .grip{touch-action:none;cursor:grab;user-select:none;-webkit-user-select:none;background:none;border:0;color:var(--mute);font-size:18px;line-height:20px;height:32px;margin:-6px 0;padding:0 8px;flex:none}
+#list li.moving{background:var(--line);border-radius:8px}
 </style></head><body>
 <svg id="map" aria-label="Mind map"></svg>
-<div id="hint">Click a box to open it. Double-click to rename. Drag to move.</div>
+<div id="hint">Click a box to open it. Double-click to rename. Add a date like 8 Jan to a name to put it on top.</div>
 <div id="status" aria-live="polite"></div>
 <input id="rename" aria-label="Box name" hidden>
 <div id="gate" hidden><b>My map</b><span id="gatetext">Sign in to see your map.</span><button id="signin">Sign in with Google</button></div>
@@ -78,26 +80,59 @@ function save(){
 const get=id=>nodes.find(a=>a.id===id);
 const kids=a=>nodes.filter(b=>b.p===a.id);
 const family=a=>[a,...kids(a).flatMap(family)];
-const under=a=>{while(a){if(a.id==="s")return true;a=get(a.p)}return false};
-const folds=a=>under(a)&&kids(a).length>0;
-const shown=a=>{for(let p=get(a.p);p;p=get(p.p))if(under(p)&&!open.has(p.id))return false;return true};
-function color(a){while(a.p&&a.p!=="me")a=get(a.p);return a.p?COLORS[a.id]||MORE[[...a.id].reduce((t,c)=>t+c.charCodeAt(0),0)%MORE.length]:"#888"}
+const folds=a=>!!a.p&&kids(a).length>0;
+const shown=a=>{for(let p=get(a.p);p&&p.p;p=get(p.p))if(!open.has(p.id))return false;return true};
+// opening a box closes its siblings, so only one branch is open at a time
+function openBox(a){for(const b of nodes)if(b.p===a.p&&b!==a)family(b).forEach(c=>open.delete(c.id));if(a.p)open.add(a.id)}
+const DATE=/\b(\d{1,2})\s*(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*/i;
+function dateOf(a){
+ const m=a.t.match(DATE);if(!m)return Infinity;
+ const now=new Date(),mo="janfebmaraprmayjunjulaugsepoctnovdec".indexOf(m[2].toLowerCase())/3;
+ const d=new Date(now.getFullYear(),mo,+m[1]);if(now-d>60*864e5)d.setFullYear(d.getFullYear()+1);
+ return+d;
+}
+const due=a=>Math.min(...family(a).map(dateOf));
+const waiting=a=>/waiting/i.test(a.t);
+function label(a){
+ if(!a.p||a.p==="me"||DATE.test(a.t)||!folds(a)||open.has(a.id))return a.t;
+ const d=due(a);return d===Infinity?a.t:a.t+" · "+new Date(d).toLocaleDateString("en-GB",{day:"numeric",month:"short"});
+}
+function color(a){if(waiting(a))return"#8b877f";while(a.p&&a.p!=="me")a=get(a.p);return a.p?COLORS[a.id]||MORE[[...a.id].reduce((t,c)=>t+c.charCodeAt(0),0)%MORE.length]:"#888"}
 const make=(tag,attrs,text)=>{const e=document.createElementNS(NS,tag);for(const k in attrs)e.setAttribute(k,attrs[k]);if(text!=null)e.textContent=text;return e};
 const point=e=>new DOMPoint(e.clientX,e.clientY).matrixTransform($("map").getScreenCTM().inverse());
 const setView=()=>$("map").setAttribute("viewBox",view.join(" "));
+const ruler=document.createElement("canvas").getContext("2d");
+const main=a=>!a.p||a.p==="me";
+function width(a){ruler.font=(main(a)?"700 19px":"450 15px")+" Inter,sans-serif";return Math.max(main(a)?110:90,ruler.measureText(label(a)).width+(folds(a)?72:52))}
+const ROW=64,W=new Map();
+// every position is computed here: aligned columns, no overlaps, nothing to drag
+function layout(){
+ const me=get("me"),children=a=>kids(a).filter(shown);
+ const urgent=list=>[...list].sort((a,b)=>waiting(a)-waiting(b)||(due(a)===due(b)?0:due(a)-due(b)));
+ const tall=a=>Math.max(ROW+(a.p==="me"?8:0),children(a).reduce((t,b)=>t+tall(b),0));
+ function column(parent,list,side){
+  if(!list.length)return;
+  const w=Math.max(...list.map(width)),x=parent.x+side*(W.get(parent.id)/2+(small()?36:80)+w/2);
+  let y=parent.y-list.reduce((t,b)=>t+tall(b),0)/2;
+  for(const a of list){W.set(a.id,w);a.x=x;a.y=y+tall(a)/2;y+=tall(a);column(a,urgent(children(a)),side)}
+ }
+ me.x=500;me.y=300;W.set("me",width(me));
+ const top=kids(me),half=Math.ceil(top.length/2);
+ column(me,top.slice(0,half),-1);column(me,top.slice(half),1);
+}
 function draw(){
- const svg=$("map");svg.textContent="";
+ const svg=$("map");svg.textContent="";layout();
  const list=nodes.filter(shown);
- for(const a of list){const p=get(a.p);if(p){const m=(p.x+a.x)/2;svg.append(make("path",{class:"link",style:"--c:"+color(a),d:`M${p.x} ${p.y}C${m} ${p.y} ${m} ${a.y} ${a.x} ${a.y}`}))}}
+ for(const a of list){const p=get(a.p);if(p){const side=a.x<p.x?-1:1,x1=p.x+side*W.get(p.id)/2,x2=a.x-side*W.get(a.id)/2,m=(x1+x2)/2;svg.append(make("path",{class:"link",style:"--c:"+color(a),d:`M${x1} ${p.y}C${m} ${p.y} ${m} ${a.y} ${x2} ${a.y}`}))}}
  for(const a of list){
   const closed=folds(a)&&!open.has(a.id);
   const todo=(closed?family(a):[a]).flatMap(b=>b.tasks).filter(t=>!t.done).length;
   const g=make("g",{class:"node "+(a.p?a.p==="me"?"main":"":"root")+(a.id===sel?" on":""),style:"--c:"+color(a),"data-id":a.id,tabindex:0,role:"button","aria-label":a.t+(todo?", "+todo+" open tasks":"")});
   if(folds(a))g.setAttribute("aria-expanded",!closed);
-  const h=!a.p?64:a.p==="me"?52:44,r=make("rect",{rx:a.p&&a.p!=="me"?12:16,height:h,y:a.y-h/2}),t=make("text",{x:a.x,y:a.y},a.t);
+  const h=!a.p?64:a.p==="me"?52:44,r=make("rect",{rx:a.p&&a.p!=="me"?12:16,height:h,y:a.y-h/2}),t=make("text",{x:a.x,y:a.y},label(a));
   g.append(r,t);svg.append(g);
-  let w=Math.max(h*1.6,t.getComputedTextLength()+44);
-  if(folds(a)){w+=20;t.setAttribute("x",a.x-9);const x=a.x+w/2-19;g.append(make("path",{class:"chev",d:closed?`M${x-5} ${a.y-2}l5 5l5 -5`:`M${x-5} ${a.y+2}l5 -5l5 5`}))}
+  const w=W.get(a.id);
+  if(folds(a)){t.setAttribute("x",a.x-9);const x=a.x+w/2-19;g.append(make("path",{class:"chev",d:closed?`M${x-5} ${a.y-2}l5 5l5 -5`:`M${x-5} ${a.y+2}l5 -5l5 5`}))}
   r.setAttribute("width",w);r.setAttribute("x",a.x-w/2);
   if(todo){const c=make("g",{class:"count"});c.append(make("circle",{cx:a.x+w/2-2,cy:a.y-h/2+2,r:10}),make("text",{x:a.x+w/2-2,y:a.y-h/2+2},todo));g.append(c)}
   g.onkeydown=e=>{if(e.key==="F2"){e.preventDefault();rename(a.id);return}if(e.key==="Enter"||e.key===" "){e.preventDefault();activate(a.id);document.querySelector(`[data-id="${a.id}"]`).focus()}};
@@ -106,7 +141,7 @@ function draw(){
 const small=()=>innerWidth<=700;
 function fit(){
  const b=$("map").getBBox();let w=Math.max(b.width+100,900),h=Math.max(b.height+180,600),cx=b.x+b.width/2,cy=b.y+b.height/2;
- if(small()){const k=Math.max(.6,Math.min(innerWidth/w,innerHeight/h));w=innerWidth/k;h=innerHeight/k;const me=get("me");cx=me.x;cy=me.y}
+ if(small()){const k=Math.min(1,Math.max(.6,innerWidth/(b.width+32)));w=innerWidth/k;h=innerHeight/k;if(b.width*k>innerWidth)cx=get("me").x}
  view=[cx-w/2,cy-h/2,w,h];setView();
 }
 // move the view only if these boxes are off screen (or under the panel)
@@ -133,17 +168,35 @@ function panel(){
   box.onchange=()=>{t.done=box.checked;save();panel();draw()};
   s.textContent=t.t;x.textContent="×";x.setAttribute("aria-label","Delete task "+t.t);
   x.onclick=()=>{a.tasks.splice(a.tasks.indexOf(t),1);save();panel();draw()};
-  li.append(box,s,x);return li;
+  const h=document.createElement("button");h.type="button";h.className="grip";h.textContent="≡";h.setAttribute("aria-label","Move task "+t.t+" (drag, or use arrow keys)");
+  li.task=t;
+  const keep=()=>{a.tasks=[...$("list").children].map(e=>e.task);save();panel();draw()};
+  h.onpointerdown=e=>{e.preventDefault();h.setPointerCapture(e.pointerId);li.classList.add("moving");
+   h.onpointermove=ev=>{
+    let p=li.previousElementSibling,q=li.nextElementSibling;
+    const mid=el=>{const r=el.getBoundingClientRect();return r.top+r.height/2};
+    // moving the neighbour, not the dragged row, keeps the pointer capture
+    if(p&&p.task.done==t.done&&ev.clientY<mid(p))li.after(p);
+    else if(q&&q.task.done==t.done&&ev.clientY>mid(q))li.before(q);
+   };
+   h.onpointerup=h.onpointercancel=()=>{h.onpointermove=h.onpointerup=h.onpointercancel=null;keep()};
+  };
+  h.onkeydown=e=>{
+   const up=e.key==="ArrowUp";if(!up&&e.key!=="ArrowDown")return;e.preventDefault();
+   const o=up?li.previousElementSibling:li.nextElementSibling;if(!o||o.task.done!=t.done)return;
+   up?li.after(o):li.before(o);const i=[...$("list").children].indexOf(li);keep();$("list").children[i].querySelector(".grip").focus();
+  };
+  li.append(h,box,s,x);return li;
  }));
 }
 function select(id){sel=id;panel();draw()}
 let timer;
 function activate(id){
  const a=get(id),before=new Set(nodes.filter(shown).map(b=>b.id));
- if(folds(a)){if(open.has(id))family(a).forEach(b=>open.delete(b.id));else open.add(id)}
+ if(folds(a)){if(open.has(id))family(a).forEach(b=>open.delete(b.id));else openBox(a)}
  select(id);
  const added=nodes.filter(b=>shown(b)&&!before.has(b.id)).map(b=>b.id);
- clearTimeout(timer);timer=setTimeout(()=>reveal([id,...added]),360);
+ clearTimeout(timer);timer=setTimeout(()=>reveal(small()?[id,...added]:nodes.filter(shown).map(b=>b.id)),360);
 }
 let editing=null;
 function rename(id){
@@ -161,20 +214,6 @@ function finish(keep){
 }
 $("rename").onblur=()=>finish(true);
 $("rename").onkeydown=e=>{if(e.key==="Enter"){e.preventDefault();finish(true)}if(e.key==="Escape"){e.stopPropagation();finish(false)}};
-const ruler=document.createElement("canvas").getContext("2d");
-function width(a){const main=!a.p||a.p==="me";ruler.font=(main?"700 19px":"450 15px")+" Inter,sans-serif";return Math.max(main?90:70,ruler.measureText(a.t).width+64)}
-// free spot for a new box, so nothing has to be dragged into place
-function place(p){
- const side=p.x<get("me").x?-1:1;
- for(let col=0;col<12;col++){
-  const x=p.x+side*(width(p)/2+120+col*190);
-  for(let k=0;k<9;k++){
-   const y=p.y+(k%2?1:-1)*Math.ceil(k/2)*56;
-   if(!nodes.some(b=>Math.abs(b.y-y)<52&&Math.abs(b.x-x)<(width(b)+150)/2+12))return{x,y};
-  }
- }
- return{x:p.x+side*200,y:p.y+300};
-}
 let tap={},drag=null,pinch=null;
 const pts=new Map();
 const two=()=>{const[a,b]=[...pts.values()];return{d:Math.hypot(a.x-b.x,a.y-b.y),x:(a.x+b.x)/2,y:(a.y+b.y)/2}};
@@ -194,13 +233,13 @@ addEventListener("pointermove",e=>{
  if(!drag||(!drag.moved&&Math.hypot(e.clientX-drag.x,e.clientY-drag.y)<6))return;
  drag.moved=true;
  const dx=(e.clientX-drag.last.x)/s,dy=(e.clientY-drag.last.y)/s;drag.last={x:e.clientX,y:e.clientY};
- if(drag.id){for(const b of family(get(drag.id))){b.x+=dx;b.y+=dy}draw()}else{view[0]-=dx;view[1]-=dy;setView()}
+ view[0]-=dx;view[1]-=dy;setView();
 });
 function release(e){
  if(!pts.delete(e.pointerId))return;
  if(pinch){if(pts.size<2)pinch=null;drag=null;return}
  const d=drag;drag=null;if(!d)return;
- if(d.moved){if(d.id)save();return}
+ if(d.moved)return;
  if(e.type!=="pointerup")return;
  if(!d.id){if(sel)select(null);return}
  const now=Date.now();
@@ -213,8 +252,8 @@ $("name").oninput=()=>{get(sel).t=$("name").value;save();draw()};
 $("close").onclick=()=>select(null);
 addEventListener("keydown",e=>{if(e.key==="Escape"&&sel)select(null)});
 $("add").onclick=()=>{
- const p=get(sel),{x,y}=place(p),a=n(uid(),"New box",p.id,x,y);
- nodes.push(a);open.add(p.id);save();rename(a.id);
+ const p=get(sel),a=n(uid(),"New box",p.id,0,0);
+ nodes.push(a);for(let q=p;q&&q.p;q=get(q.p))open.add(q.id);openBox(p);save();rename(a.id);
 };
 $("del").onclick=()=>{old=JSON.stringify(nodes);const gone=family(get(sel));nodes=nodes.filter(a=>!gone.includes(a));save();$("undo").hidden=false;select(null)};
 $("undo").onclick=()=>{nodes=JSON.parse(old);$("undo").hidden=true;save();select(null)};
