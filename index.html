@@ -47,6 +47,25 @@ aside{z-index:2}
 @media(max-width:700px){aside{top:auto;height:50%;width:100%;border-left:0;border-top:1px solid var(--line);border-radius:16px 16px 0 0;box-shadow:0 -8px 24px var(--shade)}#hint{white-space:normal;text-align:center;width:calc(100% - 32px)}}
 #list .grip{touch-action:none;cursor:grab;user-select:none;-webkit-user-select:none;background:none;border:0;color:var(--mute);font-size:18px;line-height:20px;height:32px;margin:-6px 0;padding:0 8px;flex:none}
 #list li.moving{background:var(--line);border-radius:8px}
+aside{gap:0;padding:22px 22px 16px}
+header{padding-bottom:16px;margin-bottom:6px;border-bottom:1px solid var(--line)}
+aside input:not([type=checkbox]){border:0;border-radius:0;padding:0;background:none;min-width:0;width:100%;outline:0}
+aside #name,aside #note{padding:0}
+aside #name{font-size:22px;font-weight:700;line-height:32px}
+aside #note{font-size:14px;color:var(--mute);margin-top:2px;line-height:24px}
+aside input::placeholder{color:var(--mute);opacity:.65}
+aside #name:focus,aside #note:focus{box-shadow:0 1px 0 var(--mute)}
+#close{border:0;color:var(--mute);width:32px;height:32px;padding:0;margin-right:-8px;flex:none}
+ul{flex:none}
+li{align-items:flex-start;gap:12px;padding:11px 0;border:0}
+li input[type=checkbox]{margin:2px 0 0}
+#list .grip{font-size:16px;opacity:.5;padding:0 4px}
+li button{opacity:.6}li button:hover{opacity:1}
+#form{display:flex;gap:12px;align-items:center;padding:11px 0;color:var(--mute)}
+#form span{width:17px;text-align:center;font-size:20px;line-height:20px}
+.foot{padding-top:14px;gap:18px}
+.foot button{border:0;padding:6px 0;font-size:13px;color:var(--mute)}.foot button:hover{background:none;color:var(--ink)}
+#del{margin-left:auto}
 </style></head><body>
 <svg id="map" aria-label="Mind map"></svg>
 <div id="hint">Click a box to open it. Double-click to rename. Add a date like 8 Jan to a name to put it on top.</div>
@@ -55,11 +74,10 @@ aside{z-index:2}
 <div id="gate" hidden><b>My map</b><span id="gatetext">Sign in to see your map.</span><button id="signin">Sign in with Google</button></div>
 <div id="tools"><button id="center">Center</button><button id="exp">Export</button><button id="imp">Import</button><button id="out" hidden>Sign out</button><button id="undo" hidden>Undo delete</button><input type="file" id="file" accept=".json" hidden></div>
 <aside id="panel" hidden aria-label="Box details">
- <div class="row"><input id="name" aria-label="Box name"><button id="close" aria-label="Close">✕</button></div>
- <input id="note" maxlength="40" placeholder="Short line under the name, e.g. 17 Feb" aria-label="Description">
- <h2>Tasks</h2>
- <form id="form"><input id="task" placeholder="Add a small task, press Enter" aria-label="New task"></form>
- <ul id="list"></ul><div id="empty">No tasks yet.</div>
+ <header><div class="row"><input id="name" aria-label="Box name"><button id="close" aria-label="Close">✕</button></div>
+ <input id="note" maxlength="40" placeholder="Add a note or deadline" aria-label="Description"></header>
+ <ul id="list"></ul>
+ <form id="form"><span aria-hidden="true">+</span><input id="task" placeholder="Add a task" aria-label="New task" enterkeyhint="done"></form>
  <div class="foot"><button id="add">Add branch</button><button id="del">Delete box</button></div>
 </aside>
 <script src="config.js"></script>
@@ -99,10 +117,12 @@ function dateOf(a){
 }
 const due=a=>Math.min(...family(a).map(dateOf));
 const waiting=a=>/waiting/i.test(a.t);
-function label(a){
- if(!a.p||a.p==="me"||DATE.test(a.t)||!folds(a)||open.has(a.id))return a.t;
- // a closed box still shows a date inside it that comes before its own
- const d=Math.min(...kids(a).map(due));return d>=dateOf(a)?a.t:a.t+" · "+new Date(d).toLocaleDateString("en-GB",{day:"numeric",month:"short"});
+// the line under the name: your text, plus the nearest date inside the box (same open or closed)
+function sub(a){
+ const own=note(a);
+ if(!a.p||a.p==="me"||DATE.test(a.t)||!folds(a))return own;
+ const d=Math.min(...kids(a).map(due));if(d>=dateOf(a))return own;
+ return"DDL: "+new Date(d).toLocaleDateString("en-GB",{day:"numeric",month:"short"})+(own?" · "+own:"");
 }
 function color(a){if(waiting(a))return"#8b877f";while(a.p&&a.p!=="me")a=get(a.p);return a.p?COLORS[a.id]||MORE[[...a.id].reduce((t,c)=>t+c.charCodeAt(0),0)%MORE.length]:"#888"}
 const make=(tag,attrs,text)=>{const e=document.createElementNS(NS,tag);for(const k in attrs)e.setAttribute(k,attrs[k]);if(text!=null)e.textContent=text;return e};
@@ -110,10 +130,10 @@ const point=e=>new DOMPoint(e.clientX,e.clientY).matrixTransform($("map").getScr
 const setView=()=>$("map").setAttribute("viewBox",view.join(" "));
 const ruler=document.createElement("canvas").getContext("2d");
 const main=a=>!a.p||a.p==="me";
-const height=a=>(!a.p?64:a.p==="me"?52:44)+(note(a)?16:0);
+const height=a=>(!a.p?64:a.p==="me"?52:44)+(sub(a)?16:0);
 function width(a){
  const size=(font,text)=>{ruler.font=font+" Inter,sans-serif";return ruler.measureText(text).width};
- return Math.max(main(a)?110:90,Math.max(size(main(a)?"700 19px":"450 15px",label(a)),size("450 12px",note(a)))+(folds(a)?72:52));
+ return Math.max(main(a)?110:90,Math.max(size(main(a)?"700 19px":"450 15px",a.t),size("450 12px",sub(a)))+(folds(a)?72:52));
 }
 const W=new Map();
 // every position is computed here: aligned columns, no overlaps, nothing to drag
@@ -140,11 +160,11 @@ function draw(){
   const todo=(closed?family(a):[a]).flatMap(b=>b.tasks).filter(t=>!t.done).length;
   const g=make("g",{class:"node "+(a.p?a.p==="me"?"main":"":"root")+(a.id===sel?" on":""),style:"--c:"+color(a),"data-id":a.id,tabindex:0,role:"button","aria-label":a.t+(todo?", "+todo+" open tasks":"")});
   if(folds(a))g.setAttribute("aria-expanded",!closed);
-  const h=height(a),d=note(a),r=make("rect",{rx:a.p&&a.p!=="me"?12:16,height:h,y:a.y-h/2}),t=make("text",{x:a.x,y:d?a.y-8:a.y},label(a));
+  const h=height(a),d=sub(a),r=make("rect",{rx:a.p&&a.p!=="me"?12:16,height:h,y:a.y-h/2}),t=make("text",{x:a.x,y:d?a.y-8:a.y},a.t);
   g.append(r,t);svg.append(g);
-  const sub=d?make("text",{class:"note",x:a.x,y:a.y+11},d):null;if(sub)g.append(sub);
+  const line=d?make("text",{class:"note",x:a.x,y:a.y+11},d):null;if(line)g.append(line);
   const w=W.get(a.id);
-  if(folds(a)){t.setAttribute("x",a.x-9);if(sub)sub.setAttribute("x",a.x-9);const x=a.x+w/2-19;g.append(make("path",{class:"chev",d:closed?`M${x-5} ${a.y-2}l5 5l5 -5`:`M${x-5} ${a.y+2}l5 -5l5 5`}))}
+  if(folds(a)){t.setAttribute("x",a.x-9);if(line)line.setAttribute("x",a.x-9);const x=a.x+w/2-19;g.append(make("path",{class:"chev",d:closed?`M${x-5} ${a.y-2}l5 5l5 -5`:`M${x-5} ${a.y+2}l5 -5l5 5`}))}
   r.setAttribute("width",w);r.setAttribute("x",a.x-w/2);
   if(todo){const c=make("g",{class:"count"});c.append(make("circle",{cx:a.x+w/2-2,cy:a.y-h/2+2,r:10}),make("text",{x:a.x+w/2-2,y:a.y-h/2+2},todo));g.append(c)}
   g.onkeydown=e=>{if(e.key==="F2"){e.preventDefault();rename(a.id);return}if(e.key==="Enter"||e.key===" "){e.preventDefault();activate(a.id);document.querySelector(`[data-id="${a.id}"]`).focus()}};
@@ -173,7 +193,7 @@ function reveal(ids){
 function panel(){
  const a=get(sel);$("panel").hidden=!a;document.body.classList.toggle("open",!!a);
  if(!a)return;
- $("name").value=a.t;$("note").value=a.d||"";$("del").hidden=!a.p;$("empty").hidden=a.tasks.length>0;
+ $("name").value=a.t;$("note").value=a.d||"";$("del").hidden=!a.p;
  $("list").replaceChildren(...[...a.tasks].sort((x,y)=>x.done-y.done).map(t=>{
   const li=document.createElement("li"),box=document.createElement("input"),s=document.createElement("span"),x=document.createElement("button");
   li.className=t.done?"done":"";box.type="checkbox";box.checked=t.done;box.setAttribute("aria-label","Done: "+t.t);
@@ -198,7 +218,7 @@ function panel(){
    const o=up?li.previousElementSibling:li.nextElementSibling;if(!o||o.task.done!=t.done)return;
    up?li.after(o):li.before(o);const i=[...$("list").children].indexOf(li);keep();$("list").children[i].querySelector(".grip").focus();
   };
-  li.append(h,box,s,x);return li;
+  li.append(box,s,h,x);return li;
  }));
 }
 function select(id){sel=id;panel();draw()}
