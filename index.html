@@ -14,6 +14,8 @@ body{margin:0;background:var(--bg);color:var(--ink);font:450 15px/1.45 Inter,"Se
 .node rect{fill:color-mix(in srgb,var(--c) var(--mix),var(--card));stroke:color-mix(in srgb,var(--c) 30%,var(--card));filter:drop-shadow(0 2px 5px var(--shade))}
 .node:hover rect{stroke:var(--c)}
 .node text{fill:var(--ink);text-anchor:middle;dominant-baseline:central}
+.node text.note{font-size:12px;font-weight:450;fill:var(--mute)}.node.main text.note{fill:#fff;opacity:.85}.node.root text.note{fill:var(--bg);opacity:.7}
+#note{font-size:14px}
 .main rect{fill:var(--c);stroke:var(--c)}.node.main text{fill:#fff;font-weight:600;font-size:18px}
 .root rect{fill:var(--ink);stroke:var(--ink)}.node.root text{fill:var(--bg);font-weight:700;font-size:20px}
 .node.on rect,.node:focus-visible rect{stroke:var(--ink);stroke-width:2}
@@ -54,6 +56,7 @@ aside{z-index:2}
 <div id="tools"><button id="center">Center</button><button id="exp">Export</button><button id="imp">Import</button><button id="out" hidden>Sign out</button><button id="undo" hidden>Undo delete</button><input type="file" id="file" accept=".json" hidden></div>
 <aside id="panel" hidden aria-label="Box details">
  <div class="row"><input id="name" aria-label="Box name"><button id="close" aria-label="Close">✕</button></div>
+ <input id="note" maxlength="40" placeholder="Short line under the name, e.g. 17 Feb" aria-label="Description">
  <h2>Tasks</h2>
  <form id="form"><input id="task" placeholder="Add a small task, press Enter" aria-label="New task"></form>
  <ul id="list"></ul><div id="empty">No tasks yet.</div>
@@ -85,17 +88,21 @@ const shown=a=>{for(let p=get(a.p);p&&p.p;p=get(p.p))if(!open.has(p.id))return f
 // opening a box closes its siblings, so only one branch is open at a time
 function openBox(a){for(const b of nodes)if(b.p===a.p&&b!==a)family(b).forEach(c=>open.delete(c.id));if(a.p)open.add(a.id)}
 const DATE=/\b(\d{1,2})\s*(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*/i;
+const note=a=>typeof a.d==="string"?a.d.trim():"";
 function dateOf(a){
- const m=a.t.match(DATE);if(!m)return Infinity;
- const now=new Date(),mo="janfebmaraprmayjunjulaugsepoctnovdec".indexOf(m[2].toLowerCase())/3;
- const d=new Date(now.getFullYear(),mo,+m[1]);if(now-d>60*864e5)d.setFullYear(d.getFullYear()+1);
- return+d;
+ const now=new Date();
+ return Math.min(...[...(a.t+" | "+note(a)).matchAll(new RegExp(DATE,"gi"))].map(m=>{
+  const mo="janfebmaraprmayjunjulaugsepoctnovdec".indexOf(m[2].toLowerCase())/3;
+  const d=new Date(now.getFullYear(),mo,+m[1]);if(now-d>60*864e5)d.setFullYear(d.getFullYear()+1);
+  return+d;
+ }));
 }
 const due=a=>Math.min(...family(a).map(dateOf));
 const waiting=a=>/waiting/i.test(a.t);
 function label(a){
  if(!a.p||a.p==="me"||DATE.test(a.t)||!folds(a)||open.has(a.id))return a.t;
- const d=due(a);return d===Infinity?a.t:a.t+" · "+new Date(d).toLocaleDateString("en-GB",{day:"numeric",month:"short"});
+ // a closed box still shows a date inside it that comes before its own
+ const d=Math.min(...kids(a).map(due));return d>=dateOf(a)?a.t:a.t+" · "+new Date(d).toLocaleDateString("en-GB",{day:"numeric",month:"short"});
 }
 function color(a){if(waiting(a))return"#8b877f";while(a.p&&a.p!=="me")a=get(a.p);return a.p?COLORS[a.id]||MORE[[...a.id].reduce((t,c)=>t+c.charCodeAt(0),0)%MORE.length]:"#888"}
 const make=(tag,attrs,text)=>{const e=document.createElementNS(NS,tag);for(const k in attrs)e.setAttribute(k,attrs[k]);if(text!=null)e.textContent=text;return e};
@@ -103,13 +110,17 @@ const point=e=>new DOMPoint(e.clientX,e.clientY).matrixTransform($("map").getScr
 const setView=()=>$("map").setAttribute("viewBox",view.join(" "));
 const ruler=document.createElement("canvas").getContext("2d");
 const main=a=>!a.p||a.p==="me";
-function width(a){ruler.font=(main(a)?"700 19px":"450 15px")+" Inter,sans-serif";return Math.max(main(a)?110:90,ruler.measureText(label(a)).width+(folds(a)?72:52))}
-const ROW=64,W=new Map();
+const height=a=>(!a.p?64:a.p==="me"?52:44)+(note(a)?16:0);
+function width(a){
+ const size=(font,text)=>{ruler.font=font+" Inter,sans-serif";return ruler.measureText(text).width};
+ return Math.max(main(a)?110:90,Math.max(size(main(a)?"700 19px":"450 15px",label(a)),size("450 12px",note(a)))+(folds(a)?72:52));
+}
+const W=new Map();
 // every position is computed here: aligned columns, no overlaps, nothing to drag
 function layout(){
  const me=get("me"),children=a=>kids(a).filter(shown);
  const urgent=list=>[...list].sort((a,b)=>waiting(a)-waiting(b)||(due(a)===due(b)?0:due(a)-due(b)));
- const tall=a=>Math.max(ROW+(a.p==="me"?8:0),children(a).reduce((t,b)=>t+tall(b),0));
+ const tall=a=>Math.max(height(a)+20,children(a).reduce((t,b)=>t+tall(b),0));
  function column(parent,list,side){
   if(!list.length)return;
   const w=Math.max(...list.map(width)),x=parent.x+side*(W.get(parent.id)/2+(small()?36:80)+w/2);
@@ -129,10 +140,11 @@ function draw(){
   const todo=(closed?family(a):[a]).flatMap(b=>b.tasks).filter(t=>!t.done).length;
   const g=make("g",{class:"node "+(a.p?a.p==="me"?"main":"":"root")+(a.id===sel?" on":""),style:"--c:"+color(a),"data-id":a.id,tabindex:0,role:"button","aria-label":a.t+(todo?", "+todo+" open tasks":"")});
   if(folds(a))g.setAttribute("aria-expanded",!closed);
-  const h=!a.p?64:a.p==="me"?52:44,r=make("rect",{rx:a.p&&a.p!=="me"?12:16,height:h,y:a.y-h/2}),t=make("text",{x:a.x,y:a.y},label(a));
+  const h=height(a),d=note(a),r=make("rect",{rx:a.p&&a.p!=="me"?12:16,height:h,y:a.y-h/2}),t=make("text",{x:a.x,y:d?a.y-8:a.y},label(a));
   g.append(r,t);svg.append(g);
+  const sub=d?make("text",{class:"note",x:a.x,y:a.y+11},d):null;if(sub)g.append(sub);
   const w=W.get(a.id);
-  if(folds(a)){t.setAttribute("x",a.x-9);const x=a.x+w/2-19;g.append(make("path",{class:"chev",d:closed?`M${x-5} ${a.y-2}l5 5l5 -5`:`M${x-5} ${a.y+2}l5 -5l5 5`}))}
+  if(folds(a)){t.setAttribute("x",a.x-9);if(sub)sub.setAttribute("x",a.x-9);const x=a.x+w/2-19;g.append(make("path",{class:"chev",d:closed?`M${x-5} ${a.y-2}l5 5l5 -5`:`M${x-5} ${a.y+2}l5 -5l5 5`}))}
   r.setAttribute("width",w);r.setAttribute("x",a.x-w/2);
   if(todo){const c=make("g",{class:"count"});c.append(make("circle",{cx:a.x+w/2-2,cy:a.y-h/2+2,r:10}),make("text",{x:a.x+w/2-2,y:a.y-h/2+2},todo));g.append(c)}
   g.onkeydown=e=>{if(e.key==="F2"){e.preventDefault();rename(a.id);return}if(e.key==="Enter"||e.key===" "){e.preventDefault();activate(a.id);document.querySelector(`[data-id="${a.id}"]`).focus()}};
@@ -161,7 +173,7 @@ function reveal(ids){
 function panel(){
  const a=get(sel);$("panel").hidden=!a;document.body.classList.toggle("open",!!a);
  if(!a)return;
- $("name").value=a.t;$("del").hidden=!a.p;$("empty").hidden=a.tasks.length>0;
+ $("name").value=a.t;$("note").value=a.d||"";$("del").hidden=!a.p;$("empty").hidden=a.tasks.length>0;
  $("list").replaceChildren(...[...a.tasks].sort((x,y)=>x.done-y.done).map(t=>{
   const li=document.createElement("li"),box=document.createElement("input"),s=document.createElement("span"),x=document.createElement("button");
   li.className=t.done?"done":"";box.type="checkbox";box.checked=t.done;box.setAttribute("aria-label","Done: "+t.t);
@@ -249,6 +261,7 @@ addEventListener("pointerup",release);addEventListener("pointercancel",release);
 $("map").addEventListener("wheel",e=>{e.preventDefault();zoom(e.clientX,e.clientY,Math.exp(e.deltaY*.001))},{passive:false});
 $("form").onsubmit=e=>{e.preventDefault();const v=$("task").value.trim();if(!v)return;get(sel).tasks.push({t:v,done:false});$("task").value="";save();panel();draw()};
 $("name").oninput=()=>{get(sel).t=$("name").value;save();draw()};
+$("note").oninput=()=>{get(sel).d=$("note").value;save();draw()};
 $("close").onclick=()=>select(null);
 addEventListener("keydown",e=>{if(e.key==="Escape"&&sel)select(null)});
 $("add").onclick=()=>{
