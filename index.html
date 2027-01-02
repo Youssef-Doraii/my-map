@@ -66,6 +66,8 @@ li button{opacity:.6}li button:hover{opacity:1}
 .foot{padding-top:14px;gap:18px}
 .foot button{border:0;padding:6px 0;font-size:13px;color:var(--mute)}.foot button:hover{background:none;color:var(--ink)}
 #del{margin-left:auto}
+#donebtn{align-self:flex-start;border:0;padding:8px 0;font-size:13px;color:var(--mute);opacity:.75}#donebtn:hover{background:none;opacity:1}
+li.done span{text-decoration:none}
 </style></head><body>
 <svg id="map" aria-label="Mind map"></svg>
 <div id="hint">Click a box to open it. Double-click to rename. Add a date like 8 Jan to a name to put it on top.</div>
@@ -78,6 +80,8 @@ li button{opacity:.6}li button:hover{opacity:1}
  <input id="note" maxlength="40" placeholder="Add a note or deadline" aria-label="Description"></header>
  <ul id="list"></ul>
  <form id="form"><span aria-hidden="true">+</span><input id="task" placeholder="Add a task" aria-label="New task" enterkeyhint="done"></form>
+ <button type="button" id="donebtn" hidden></button>
+ <ul id="donelist" hidden></ul>
  <div class="foot"><button id="add">Add branch</button><button id="del">Delete box</button></div>
 </aside>
 <script src="config.js"></script>
@@ -194,7 +198,10 @@ function panel(){
  const a=get(sel);$("panel").hidden=!a;document.body.classList.toggle("open",!!a);
  if(!a)return;
  $("name").value=a.t;$("note").value=a.d||"";$("del").hidden=!a.p;
- $("list").replaceChildren(...[...a.tasks].sort((x,y)=>x.done-y.done).map(t=>{
+ const done=a.tasks.filter(t=>t.done).length,b=$("donebtn");
+ b.hidden=!done;b.textContent=(showDone?"▾ ":"▸ ")+done+" done";b.setAttribute("aria-expanded",showDone);
+ $("donelist").hidden=!done||!showDone;
+ const rows=[...a.tasks].sort((x,y)=>x.done-y.done).map(t=>{
   const li=document.createElement("li"),box=document.createElement("input"),s=document.createElement("span"),x=document.createElement("button");
   li.className=t.done?"done":"";box.type="checkbox";box.checked=t.done;box.setAttribute("aria-label","Done: "+t.t);
   box.onchange=()=>{t.done=box.checked;save();panel();draw()};
@@ -202,7 +209,7 @@ function panel(){
   x.onclick=()=>{a.tasks.splice(a.tasks.indexOf(t),1);save();panel();draw()};
   const h=document.createElement("button");h.type="button";h.className="grip";h.textContent="≡";h.setAttribute("aria-label","Move task "+t.t+" (drag, or use arrow keys)");
   li.task=t;
-  const keep=()=>{a.tasks=[...$("list").children].map(e=>e.task);save();panel();draw()};
+  const keep=()=>{a.tasks=[...$("list").children].map(e=>e.task).concat(a.tasks.filter(t=>t.done));save();panel();draw()};
   h.onpointerdown=e=>{e.preventDefault();h.setPointerCapture(e.pointerId);li.classList.add("moving");
    h.onpointermove=ev=>{
     let p=li.previousElementSibling,q=li.nextElementSibling;
@@ -218,11 +225,13 @@ function panel(){
    const o=up?li.previousElementSibling:li.nextElementSibling;if(!o||o.task.done!=t.done)return;
    up?li.after(o):li.before(o);const i=[...$("list").children].indexOf(li);keep();$("list").children[i].querySelector(".grip").focus();
   };
-  li.append(box,s,h,x);return li;
- }));
+  li.append(box,s,...(t.done?[x]:[h,x]));return li;
+ });
+ $("list").replaceChildren(...rows.filter(li=>!li.task.done));$("donelist").replaceChildren(...rows.filter(li=>li.task.done));
 }
-function select(id){sel=id;panel();draw()}
-let timer;
+function select(id){if(id!==sel)showDone=false;sel=id;panel();draw()}
+let timer,showDone=false;
+$("donebtn").onclick=()=>{showDone=!showDone;panel()};
 function activate(id){
  const a=get(id),before=new Set(nodes.filter(shown).map(b=>b.id));
  if(folds(a)){if(open.has(id))family(a).forEach(b=>open.delete(b.id));else openBox(a)}
